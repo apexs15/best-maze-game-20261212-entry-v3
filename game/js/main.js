@@ -263,6 +263,7 @@ function arriveAtTile() {
   if (hero.x === state.exit.x && hero.y === state.exit.y) { clearLevel(); return; }
   if (bufferedDir) { const d = bufferedDir; bufferedDir = null; tryStep(d); }
   else if (clickPath.length) { followClickPath(); }
+  else if (autoResolve) { autoPlayStep(); }
   else {
     for (const name of held) {
       const dir = DIRS.find((d) => d.name === name);
