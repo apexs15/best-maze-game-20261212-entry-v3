@@ -1,7 +1,7 @@
 // Torchchart game state, level building, input, loop and screenshot staging.
 import { generateMaze, bfsPath, bfsDistances, deadEndTiles, crackedWallCandidates, countFloor, keyOf, seededRng, DIRS } from './maze-gen.js';
 import { LEVEL_RECIPES, medalFor, scoreClear, formatClock } from './levels.js';
-import { makeSentinel, stepSentinel, heroSpotted } from './sentinels.js';
+import { makeSentinel, stepSentinel, heroSpotted, coneKeySet } from './sentinels.js';
 import { breachWall, fireFlare, oneWayAllows, crumbleStep, isPit, backtrackTax } from './tools.js';
 import { drawBoard, tileCenter, VIEW } from './render.js';
 import { sfx, setMuted, isMuted } from './audio.js';
@@ -20,10 +20,12 @@ let autoResolve = null;
 let lastTs = performance.now();
 let toastTimer = 0;
 
-function passableFor(st, allowGate) {
+function passableFor(st, allowGate, avoidCones) {
+  const cones = avoidCones ? coneKeySet(st.grid, st.sentinels) : null;
   return (x, y, dir) => {
     if (st.grid[y][x] !== 0) return false;
     if (isPit(st, x, y)) return false;
+    if (cones && cones.has(keyOf(x, y)) && !(x === st.hero.x && y === st.hero.y)) return false;
     if (st.gate && !st.gate.open && x === st.gate.x && y === st.gate.y && !allowGate) return false;
     const arrow = st.oneWay.get(keyOf(x, y));
     if (arrow && dir && (arrow.x !== dir.x || arrow.y !== dir.y)) return false;
@@ -51,7 +53,27 @@ function buildLevel(index) {
   let gate = null;
   let keyItem = null;
   if (recipe.keyGate) {
-    const gateTile = solution[Math.floor(solution.length * 0.72)];
+    // The gate must truly seal the exit: pick a solution tile whose removal
+    // disconnects start from exit, so no braided loop sneaks around it.
+    const floorTotal = countFloor(grid);
+    const cutTiles = solution.slice(2, -1).filter((tile) => {
+      if (bfsPath(grid, start, exit, (x, y) => grid[y][x] === 0 && !(x === tile.x && y === tile.y))) return false;
+      // The key side must stay big enough to hide a key detour in.
+      const reach = bfsDistances(grid, start, (x, y) => grid[y][x] === 0 && !(x === tile.x && y === tile.y));
+      return reach.size >= floorTotal * 0.38;
+    });
+    let gateTile;
+    if (cutTiles.length) {
+      const target = solution.length * 0.72;
+      gateTile = cutTiles.reduce((best, tile) =>
+        Math.abs(solution.indexOf(tile) - target) < Math.abs(solution.indexOf(best) - target) ? tile : best);
+    } else {
+      gateTile = solution[solution.length - 2];
+      for (const d of DIRS) {
+        const nx = exit.x + d.x, ny = exit.y + d.y;
+        if (grid[ny] && grid[ny][nx] === 0 && !(nx === gateTile.x && ny === gateTile.y)) grid[ny][nx] = 1;
+      }
+    }
     gate = { x: gateTile.x, y: gateTile.y, open: false };
     const reach = bfsDistances(grid, start, (x, y) => grid[y][x] === 0 && !(x === gate.x && y === gate.y));
     const candidates = [];
@@ -264,8 +286,8 @@ function arriveAtTile() {
   }
   if (hero.x === state.exit.x && hero.y === state.exit.y) { clearLevel(); return; }
   if (bufferedDir) { const d = bufferedDir; bufferedDir = null; tryStep(d); }
-  else if (clickPath.length) { followClickPath(); }
   else if (autoResolve) { autoPlayStep(); }
+  else if (clickPath.length) { followClickPath(); }
   else {
     for (const name of held) {
       const dir = DIRS.find((d) => d.name === name);
@@ -519,13 +541,30 @@ function stageShot(n) {
 }
 
 function autoPlayStep() {
-  if (!state || state.cleared) return;
+  if (!state || state.cleared || state.hero.moving) return;
   const target = state.keyItem && !state.hasKey ? state.keyItem : state.exit;
-  if (!pathTo(target.x, target.y)) {
-    // A pit or one-way tile may block the bot: restart clean and retry once.
-    loadLevel(state.levelIndex, true);
-    setTimeout(autoPlayStep, 120);
+  // The verification bot replans every tile and routes around vision cones,
+  // waiting a beat when a cone seals the only corridor.
+  const path = bfsPath(state.grid, state.hero, target, passableFor(state, state.hasKey, true));
+  if (!path || path.length < 2) {
+    state.autoWaits = (state.autoWaits || 0) + 1;
+    if (state.autoWaits >= 6 && state.flares > 0) {
+      state.autoWaits = 0;
+      doFlare();
+      setTimeout(autoPlayStep, 120);
+      return;
+    }
+    if (state.autoWaits >= 14) {
+      // No flare left: dash the cone and take the risk, like a player would.
+      state.autoWaits = 0;
+      if (pathTo(target.x, target.y)) return;
+    }
+    setTimeout(autoPlayStep, 550);
+    return;
   }
+  state.autoWaits = 0;
+  clickPath = path.slice(1);
+  followClickPath();
 }
 function autoPlay() {
   return new Promise((resolve) => { autoResolve = resolve; autoPlayStep(); });
