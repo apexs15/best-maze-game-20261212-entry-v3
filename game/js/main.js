@@ -106,7 +106,7 @@ function buildLevel(index) {
     moves: 0, backtracks: 0, caught: 0, gemsTaken: 0, breachesUsed: 0,
     breaches: recipe.breaches, flares: recipe.flares, hasKey: false,
     hearts: 3, time: 0, timePenalty: 0, started: false, cleared: false,
-    grace: 0, shake: 0, flash: 0, flareRing: null, chartedPct: 0,
+    grace: 2.5, shake: 0, flash: 0, flareRing: null, chartedPct: 0,
     floorTotal: countFloor(grid), parMoves: 0, parSeconds: 0,
   };
 
@@ -131,6 +131,7 @@ function buildLevel(index) {
     if (!far.length) continue;
     const other = far[Math.floor(rng() * far.length)];
     const sentinel = makeSentinel(grid, anchor, other, 1.45 + index * 0.14);
+    if (sentinel.route.some((p) => Math.abs(p.x - start.x) + Math.abs(p.y - start.y) <= 4)) continue;
     sentinel.index = Math.floor(rng() * Math.max(1, sentinel.route.length - 1));
     st.sentinels.push(sentinel);
   }
@@ -160,6 +161,7 @@ function loadLevel(index, keepScore) {
   el('banner').classList.add('hidden');
   showToast('Level ' + (index + 1) + ' — ' + state.recipe.name, 1900);
   syncHud();
+  if (autoResolve) setTimeout(autoPlayStep, 200);
 }
 
 function showToast(text, ms) {
@@ -575,6 +577,12 @@ window.__torchchart = {
   getState: () => state,
   loadLevel: (i) => loadLevel(i, true),
   autoPlay,
+  pathTo,
+  debugRoute: () => ({
+    hero: { x: state.hero.x, y: state.hero.y },
+    key: state.keyItem, gate: state.gate, exit: state.exit,
+    clickPath: clickPath.length, moving: state.hero.moving,
+  }),
   version: 'torchchart-v3',
 };
 requestAnimationFrame(frame);
